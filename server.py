@@ -25,8 +25,8 @@ canvas_rect = None  # Store canvas boundaries
 
 #addition tool
 @mcp.tool()
-async def test_canvas_click(x: int, y: int) -> dict:
-    """Test clicking at canvas coordinates to verify canvas bounds are correct"""
+async def test_canvas_click(x: int, y: int, use_canvas_coords: bool = True) -> dict:
+    """Test clicking either at canvas-relative or absolute screen coordinates"""
     global paint_app, canvas_rect
     try:
         if not paint_app:
@@ -39,7 +39,11 @@ async def test_canvas_click(x: int, y: int) -> dict:
                 ]
             }
 
-        if not canvas_rect:
+        # Get the window handle
+        paint_window = paint_app.window(class_name='MSPaintApp')
+        handle = paint_window.wrapper_object().handle
+        
+        if use_canvas_coords and not canvas_rect:
             return {
                 "content": [
                     TextContent(
@@ -49,20 +53,29 @@ async def test_canvas_click(x: int, y: int) -> dict:
                 ]
             }
 
-        paint_window = paint_app.window(class_name='MSPaintApp')
-        win32gui.SetForegroundWindow(paint_window.handle)
+        win32gui.SetForegroundWindow(handle)
         time.sleep(0.5)
 
-        # Convert to screen coordinates
-        screen_x = canvas_rect['left'] + x
-        screen_y = canvas_rect['top'] + y
+        # Apply the memory rule: when calling with absolute screen coordinates, use_canvas_coords=False
+        if not use_canvas_coords:
+            screen_x = x
+            screen_y = y
+            bounds_msg = "Using absolute screen coordinates."
+        elif use_canvas_coords and canvas_rect:
+            screen_x = canvas_rect['left'] + x
+            screen_y = canvas_rect['top'] + y
+            bounds_msg = f"Canvas bounds: {canvas_rect}"
+        else:
+            screen_x = x
+            screen_y = y
+            bounds_msg = "Using coordinates as-is (no canvas bounds)."
 
-        print(f"Test click: canvas ({x},{y}) -> screen ({screen_x},{screen_y})")
-        print(f"Canvas bounds: {canvas_rect}")
+        print(f"Test click: requested ({x},{y}) -> screen ({screen_x},{screen_y})")
+        print(bounds_msg)
 
         # Move cursor and wait so you can see where it goes
         win32api.SetCursorPos((screen_x, screen_y))
-        time.sleep(3)  # Wait longer so you can see the cursor
+        time.sleep(1)  # Reduced wait time
 
         # Get actual cursor position
         actual_pos = win32api.GetCursorPos()
@@ -79,7 +92,7 @@ async def test_canvas_click(x: int, y: int) -> dict:
             "content": [
                 TextContent(
                     type="text",
-                    text=f"Cursor moved to screen ({actual_pos[0]},{actual_pos[1]}) and clicked. Check if this created a dot on the canvas! Canvas bounds: {canvas_rect}"
+                    text=f"Cursor moved to screen ({actual_pos[0]},{actual_pos[1]}) and clicked. {bounds_msg}"
                 )
             ]
         }
@@ -312,31 +325,40 @@ async def set_canvas_bounds(left: int, top: int, right: int, bottom: int) -> dic
 
 
 @mcp.tool()
-async def draw_rectangle(x1: int, y1: int, x2: int, y2: int) -> dict:
-    """Draw a rectangle in Paint from (x1,y1) to (x2,y2) - coordinates relative to canvas"""
+async def draw_rectangle(x1: int, y1: int, x2: int, y2: int, use_canvas_coords: bool = True) -> dict:
+    """Draw a rectangle using either canvas-relative or absolute screen coordinates"""
     global paint_app, canvas_rect
     try:
         if not paint_app:
             return {"content": [TextContent(type="text", text="Paint is not open.")]}
-        if not canvas_rect:
+        if use_canvas_coords and not canvas_rect:
             return {"content": [TextContent(type="text", text="Canvas bounds not set.")]}
 
         paint_window = paint_app.window(class_name='MSPaintApp')
+        handle = paint_window.wrapper_object().handle
 
         # Ensure Paint window is maximized and focused
-        win32gui.ShowWindow(paint_window.handle, win32con.SW_MAXIMIZE)
-        win32gui.SetForegroundWindow(paint_window.handle)
-        time.sleep(1.0)
+        win32gui.ShowWindow(handle, win32con.SW_MAXIMIZE)
+        win32gui.SetForegroundWindow(handle)
+        time.sleep(0.5)
         paint_window.set_focus()
-        time.sleep(1.0)
+        time.sleep(0.5)
 
-        screen_x1 = canvas_rect['left'] + x1
-        screen_y1 = canvas_rect['top'] + y1
-        screen_x2 = canvas_rect['left'] + x2
-        screen_y2 = canvas_rect['top'] + y2
+        # Handle coordinate conversion properly
+        if use_canvas_coords and canvas_rect:
+            screen_x1 = canvas_rect['left'] + x1
+            screen_y1 = canvas_rect['top'] + y1
+            screen_x2 = canvas_rect['left'] + x2
+            screen_y2 = canvas_rect['top'] + y2
+            coord_info = f"Converted from canvas ({x1},{y1}) to screen ({screen_x1},{screen_y1})"
+        else:
+            screen_x1, screen_y1 = x1, y1
+            screen_x2, screen_y2 = x2, y2
+            coord_info = f"Using screen coordinates directly: ({screen_x1},{screen_y1}) to ({screen_x2},{screen_y2})"
 
-        print(f"Drawing rectangle: screen ({screen_x1},{screen_y1}) to ({screen_x2},{screen_y2})")
-        print(f"Canvas bounds: {canvas_rect}")
+        print(f"Drawing rectangle: {coord_info}")
+        if canvas_rect:
+            print(f"Canvas bounds: {canvas_rect}")
 
         # Verify coordinates are within reasonable bounds
         screen_width = GetSystemMetrics(0)
@@ -347,31 +369,30 @@ async def draw_rectangle(x1: int, y1: int, x2: int, y2: int) -> dict:
 
         # Move cursor to starting position and verify
         win32api.SetCursorPos((screen_x1, screen_y1))
-        time.sleep(1.0)
+        time.sleep(0.5)
         actual_pos = win32api.GetCursorPos()
         print(f"Cursor positioned at: ({actual_pos[0]}, {actual_pos[1]})")
 
         # Triple-check focus and window state
-        if win32gui.GetForegroundWindow() != paint_window.handle:
-            win32gui.SetForegroundWindow(paint_window.handle)
-            time.sleep(0.5)
+        if win32gui.GetForegroundWindow() != handle:
+            win32gui.SetForegroundWindow(handle)
+            time.sleep(0.3)
             paint_window.set_focus()
-            time.sleep(0.5)
+            time.sleep(0.3)
 
-        screen_x = canvas_rect['left'] + 2
-        screen_y = canvas_rect['top'] + 10
         # Use pywinauto mouse for more reliable clicking
         try:
-            mouse.click(coords=(screen_x, screen_y))
+            # Click at start position
+            mouse.click(coords=(screen_x1, screen_y1))
             time.sleep(0.2)
 
-            # Drag to create rectangle
+            # Press and hold mouse button
             mouse.press(coords=(screen_x1, screen_y1), button='left')
             time.sleep(0.3)
 
             # Move to end position
             win32api.SetCursorPos((screen_x2, screen_y2))
-            time.sleep(0.5)
+            time.sleep(0.3)
 
             # Release mouse button
             mouse.release(coords=(screen_x2, screen_y2), button='left')
@@ -380,15 +401,15 @@ async def draw_rectangle(x1: int, y1: int, x2: int, y2: int) -> dict:
             print(f"Pywinauto mouse failed, trying win32api: {mouse_error}")
             # Fallback to win32api
             win32api.mouse_event(win32con.MOUSEEVENTF_LEFTDOWN, screen_x1, screen_y1, 0, 0)
-            time.sleep(0.5)
+            time.sleep(0.3)
 
-            # Simple drag without intermediate steps
+            # Move to end position
             win32api.SetCursorPos((screen_x2, screen_y2))
-            time.sleep(0.5)
+            time.sleep(0.3)
 
             win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP, screen_x2, screen_y2, 0, 0)
 
-        time.sleep(2.0)  # Wait for rectangle to be rendered
+        time.sleep(1.5)  # Wait for rectangle to be rendered
 
         print("Rectangle drawing completed")
         return {"content": [TextContent(type="text", text=f"Rectangle drawn from ({x1},{y1}) to ({x2},{y2})")]}
@@ -455,6 +476,7 @@ async def select_rectangle_tool() -> dict:
             }
 
         paint_window = paint_app.window(class_name='MSPaintApp')
+        handle = paint_window.wrapper_object().handle
         paint_window.set_focus()
         time.sleep(0.5)
 
@@ -463,8 +485,8 @@ async def select_rectangle_tool() -> dict:
         
         # Click on Rectangle tool using screen coordinates
         # Rectangle is at window coords (528, 85)
-        screen_x = rect.left + 528
-        screen_y = rect.top + 85
+        screen_x = rect.left + 665
+        screen_y = rect.top + 93
         
         print(f"Window rect: left={rect.left}, top={rect.top}")
         print(f"Clicking rectangle tool at screen coords: ({screen_x}, {screen_y})")
@@ -509,6 +531,7 @@ async def select_text_tool() -> dict:
             }
 
         paint_window = paint_app.window(class_name='MSPaintApp')
+        handle = paint_window.wrapper_object().handle
         paint_window.set_focus()
         time.sleep(0.5)
 
@@ -517,8 +540,8 @@ async def select_text_tool() -> dict:
         
         # Click on Text tool using screen coordinates
         # Text tool is at window coords (336, 87)
-        screen_x = rect.left + 336
-        screen_y = rect.top + 87
+        screen_x = rect.left + 433
+        screen_y = rect.top + 97
         
         print(f"Window rect: left={rect.left}, top={rect.top}")
         print(f"Clicking text tool at screen coords: ({screen_x}, {screen_y})")
@@ -548,29 +571,38 @@ async def select_text_tool() -> dict:
         }
 
 @mcp.tool()
-async def place_text_box(x: int, y: int) -> dict:
-    """Place text box at specific coordinates (relative to canvas)"""
+async def place_text_box(x: int, y: int, use_canvas_coords: bool = True) -> dict:
+    """Place text box using either canvas-relative or absolute screen coordinates"""
     global paint_app, canvas_rect
     try:
         if not paint_app:
             return {"content": [TextContent(type="text", text="Paint is not open. Please call open_paint first.")]}
-        if not canvas_rect:
+        if use_canvas_coords and not canvas_rect:
             return {"content": [TextContent(type="text", text="Canvas bounds not set. Please call set_canvas_bounds first.")]}
 
         paint_window = paint_app.window(class_name='MSPaintApp')
+        handle = paint_window.wrapper_object().handle
 
         # Ensure Paint window is maximized and focused
-        win32gui.ShowWindow(paint_window.handle, win32con.SW_MAXIMIZE)
-        win32gui.SetForegroundWindow(paint_window.handle)
-        time.sleep(1.0)
+        win32gui.ShowWindow(handle, win32con.SW_MAXIMIZE)
+        win32gui.SetForegroundWindow(handle)
+        time.sleep(0.5)
         paint_window.set_focus()
-        time.sleep(1.0)
+        time.sleep(0.5)
 
-        screen_x = canvas_rect['left'] + x
-        screen_y = canvas_rect['top'] + y
+        # Handle coordinate conversion properly
+        if use_canvas_coords and canvas_rect:
+            screen_x = canvas_rect['left'] + x
+            screen_y = canvas_rect['top'] + y
+            coord_info = f"Converted from canvas ({x},{y}) to screen ({screen_x},{screen_y})"
+        else:
+            screen_x = x
+            screen_y = y
+            coord_info = f"Using screen coordinates directly: ({screen_x},{screen_y})"
 
-        print(f"Placing text box: screen ({screen_x},{screen_y})")
-        print(f"Canvas bounds: {canvas_rect}")
+        print(f"Placing text box: {coord_info}")
+        if canvas_rect:
+            print(f"Canvas bounds: {canvas_rect}")
 
         # Verify coordinates are within reasonable bounds
         screen_width = GetSystemMetrics(0)
@@ -580,68 +612,28 @@ async def place_text_box(x: int, y: int) -> dict:
 
         # Move cursor to position and verify
         win32api.SetCursorPos((screen_x, screen_y))
-        time.sleep(1.0)
+        time.sleep(0.5)
         actual_pos = win32api.GetCursorPos()
         print(f"Cursor positioned at: ({actual_pos[0]}, {actual_pos[1]})")
 
         # Triple-check focus and window state
-        if win32gui.GetForegroundWindow() != paint_window.handle:
-            win32gui.SetForegroundWindow(paint_window.handle)
-            time.sleep(0.5)
+        if win32gui.GetForegroundWindow() != handle:
+            win32gui.SetForegroundWindow(handle)
+            time.sleep(0.3)
             paint_window.set_focus()
-            time.sleep(0.5)
-
-        screen_x = canvas_rect['left'] + 100
-        screen_y = canvas_rect['top'] + 200
-        # Use pywinauto mouse for more reliable text box creation
-        try:
-            # Create a simple click first to test
-            mouse.click(coords=(screen_x, screen_y))
-            time.sleep(1.0)
-
-            # If simple click doesn't work, try drag-to-create
-            box_width = 150
-            box_height = 40
-            end_x = screen_x + box_width
-            end_y = screen_y + box_height
-
-            # Ensure end coordinates are within bounds
-            end_x = min(end_x, screen_width - 10)
-            end_y = min(end_y, screen_height - 10)
-
-            print(f"Creating text box from ({screen_x},{screen_y}) to ({end_x},{end_y})")
-
-            # Start drag
-            mouse.press(coords=(screen_x, screen_y), button='left')
             time.sleep(0.3)
 
-            # Drag to create text box
-            win32api.SetCursorPos((end_x, end_y))
-            time.sleep(0.5)
-
-            # Release to create text box
-            mouse.release(coords=(end_x, end_y), button='left')
-
+        # Click to place text box
+        try:
+            mouse.click(coords=(screen_x, screen_y))
+            time.sleep(1.0)
         except Exception as mouse_error:
             print(f"Pywinauto mouse failed, trying win32api: {mouse_error}")
             # Fallback to win32api
-            box_width = 150
-            box_height = 40
-            end_x = screen_x + box_width
-            end_y = screen_y + box_height
-
-            # Start drag
             win32api.mouse_event(win32con.MOUSEEVENTF_LEFTDOWN, screen_x, screen_y, 0, 0)
             time.sleep(0.3)
-
-            # Drag to create text box
-            win32api.SetCursorPos((end_x, end_y))
-            time.sleep(0.3)
-
-            # Release to create text box
-            win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP, end_x, end_y, 0, 0)
-
-        time.sleep(2.5) # Longer wait for text box to be fully ready
+            win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP, screen_x, screen_y, 0, 0)
+            time.sleep(1.0)
 
         print("Text box placed")
         return {"content": [TextContent(type="text", text=f"Text box placed at ({x},{y})")]}
@@ -667,40 +659,22 @@ async def type_text(text: str) -> dict:
             }
 
         paint_window = paint_app.window(class_name='MSPaintApp')
+        handle = paint_window.wrapper_object().handle
 
         # Ensure Paint window is focused and active
-        win32gui.SetForegroundWindow(paint_window.handle)
-        time.sleep(0.5)
+        win32gui.SetForegroundWindow(handle)
+        time.sleep(0.3)
         paint_window.set_focus()
-        time.sleep(0.5)
+        time.sleep(0.3)
 
         print(f"Typing text: '{text}'")
 
         # Type the entire text at once for better reliability
-        paint_window.type_keys(text, with_spaces=True, pause=0.1)
+        paint_window.type_keys(text, with_spaces=True, pause=0.05)
 
-        time.sleep(1.5)
-
-        # Click outside to deselect text box more reliably
-        print("Clicking outside text box to finish...")
+        time.sleep(1.0)
 
         print(f"Text typed successfully")
-
-        # Ensure we don't accidentally select eraser after typing
-        # Re-select the select tool (pointer) to be safe
-        time.sleep(0.5)
-        try:
-            # Click on the select tool (pointer) at window coords (80, 87)
-            rect = paint_window.rectangle()
-            select_x = rect.left + 80
-            select_y = rect.top + 87
-            win32api.SetCursorPos((select_x, select_y))
-            time.sleep(0.2)
-            mouse.click(coords=(select_x, select_y))
-            time.sleep(0.5)
-        except:
-            # If selecting tool fails, just continue
-            pass
 
         return {
             "content": [
